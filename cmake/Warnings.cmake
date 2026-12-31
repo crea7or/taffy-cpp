@@ -1,0 +1,13 @@
+function(taffy_enable_warnings target)
+    if(MSVC)
+        target_compile_options(${target} PRIVATE /W4)
+        set(strict /WX)
+    else()
+        target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic)
+        set(strict -Werror)
+    endif()
+    # Keep add_subdirectory consumers in control of their own build policy.
+    if(PROJECT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR)
+        target_compile_options(${target} PRIVATE ${strict})
+    endif()
+endfunction()

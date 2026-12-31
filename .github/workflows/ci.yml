@@ -1,0 +1,47 @@
+name: Build and test
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      CMAKE_BUILD_PARALLEL_LEVEL: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check release version
+        shell: pwsh
+        run: |
+          $version = (Select-String -Path CHANGELOG.md -Pattern '^## v(\d+\.\d+\.\d+)' | Select-Object -First 1).Matches[0].Groups[1].Value
+          if (!(Select-String -Path CMakeLists.txt -SimpleMatch "VERSION $version ")) { throw 'CMake version mismatch' }
+          if (!(Select-String -Path README.md -SimpleMatch "**v$version**")) { throw 'README version mismatch' }
+      - name: Build the library without tests or tools
+        run: |
+          cmake -S . -B build/lib -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/lib --config Release
+          cmake --install build/lib --config Release --prefix build/install
+      - name: Test the installed package after relocation
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          Move-Item build/install 'build/relocated package'
+          cmake -S tests/consumer -B build/client -DCMAKE_BUILD_TYPE=Release "-DCMAKE_PREFIX_PATH=$PWD/build/relocated package"
+          cmake --build build/client --config Release
+          ctest --test-dir build/client -C Release --output-on-failure --no-tests=error
+      - name: Test add_subdirectory
+        run: |
+          cmake -S tests/consumer -B build/source-client -DCMAKE_BUILD_TYPE=Release "-DTAFFY_SOURCE_DIR=${{ github.workspace }}"
+          cmake --build build/source-client --config Release
+          ctest --test-dir build/source-client -C Release --output-on-failure --no-tests=error
+      - name: Run all tests and examples
+        run: |
+          cmake -S . -B build/check -DTAFFY_FETCH_GPUI=ON -DCMAKE_BUILD_TYPE=Release -DTAFFY_BUILD_TESTS=ON -DTAFFY_BUILD_EXAMPLES=ON
+          cmake --build build/check --config Release
+          ctest --test-dir build/check -C Release --output-on-failure --no-tests=error

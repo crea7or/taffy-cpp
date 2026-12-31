@@ -1,0 +1,61 @@
+function(taffy_test name)
+    add_executable(${name} ${name}.cpp)
+    taffy_enable_warnings(${name})
+    target_link_libraries(${name} PRIVATE taffy-cpp)
+    set_target_properties(${name} PROPERTIES CXX_EXTENSIONS OFF)
+    if(MSVC AND CMAKE_CXX_FLAGS MATCHES "sanitize|coverage")
+        target_link_options(${name} PRIVATE /STACK:8388608)
+    elseif(MSVC)
+        # The deep-tree cases need extra room for Debug and instrumented frames.
+        target_link_options(${name} PRIVATE "$<$<NOT:$<CONFIG:Release>>:/STACK:8388608>")
+    endif()
+    add_test(NAME ${name} COMMAND ${name} ${ARGN})
+endfunction()
+taffy_test(core)
+taffy_test(hand_written)
+taffy_test(reference "${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
+add_test(NAME mutations COMMAND reference "${CMAKE_CURRENT_SOURCE_DIR}/fixtures" --mutations)
+option(TAFFY_FETCH_GPUI "Fetch gpui-cpp v0.0.1 for integration tests" OFF)
+set(GPUIC_ROOT "" CACHE PATH "Override the gpui-cpp checkout for integration tests")
+if(NOT GPUIC_ROOT)
+    if(NOT TAFFY_FETCH_GPUI)
+        message(STATUS "Skipping gpui-cpp tests. Enable TAFFY_FETCH_GPUI or set GPUIC_ROOT.")
+        return()
+    endif()
+    include(FetchContent)
+    # Only the comparison sources and fixtures are needed. Skip the host build.
+    FetchContent_Declare(taffy_gpui
+        GIT_REPOSITORY https://github.com/crea7or/gpui-cpp.git
+        GIT_TAG refs/tags/v0.0.1
+        GIT_SHALLOW TRUE
+        GIT_SUBMODULES ""
+        SOURCE_SUBDIR taffy_no_host_build
+    )
+    FetchContent_MakeAvailable(taffy_gpui)
+    set(GPUIC_ROOT "${taffy_gpui_SOURCE_DIR}")
+endif()
+
+set(gpui_fixtures "${GPUIC_ROOT}/tests/fixtures")
+foreach(file IN ITEMS layout.txt nested.txt)
+    if(NOT EXISTS "${gpui_fixtures}/${file}")
+        message(FATAL_ERROR "Missing gpui-cpp fixture: ${gpui_fixtures}/${file}")
+    endif()
+endforeach()
+taffy_test(gpuic_fixtures "${gpui_fixtures}")
+taffy_test(adapter "${gpui_fixtures}")
+taffy_test(weighted_rows)
+# Compile the external comparison engine separately from our strict test code.
+add_library(taffy_gpui_oracle OBJECT)
+target_compile_features(taffy_gpui_oracle PRIVATE cxx_std_20)
+target_include_directories(taffy_gpui_oracle SYSTEM PUBLIC "${GPUIC_ROOT}/include")
+target_link_libraries(weighted_rows PRIVATE taffy_gpui_oracle)
+target_include_directories(adapter SYSTEM PRIVATE "${GPUIC_ROOT}/include")
+foreach(target IN ITEMS adapter weighted_rows)
+    target_include_directories(${target} PRIVATE "${PROJECT_SOURCE_DIR}/integration/gpuic")
+endforeach()
+if(EXISTS "${GPUIC_ROOT}/src/layout/layout.cpp")
+    target_sources(taffy_gpui_oracle PRIVATE "${GPUIC_ROOT}/src/layout/layout.cpp" "${GPUIC_ROOT}/src/core/ui.cpp")
+else()
+    # Older local GPUIC checkouts used a flat source directory.
+    target_sources(taffy_gpui_oracle PRIVATE "${GPUIC_ROOT}/src/layout.cpp" "${GPUIC_ROOT}/src/ui.cpp")
+endif()
